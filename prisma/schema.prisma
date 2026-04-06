@@ -1,0 +1,214 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ══════════════════════════════════
+// AUTH (NextAuth.js managed tables)
+// ══════════════════════════════════
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts            Account[]
+  sessions            Session[]
+  incomes             Income[]
+  expenses            Expense[]
+  bills               Bill[]
+  createdGroups       Group[]              @relation("GroupCreator")
+  groupMembers        GroupMember[]
+  sharedExpensesPaid  SharedExpense[]       @relation("ExpensePayer")
+  sharedExpensesCreated SharedExpense[]     @relation("ExpenseCreator")
+  expenseParticipants ExpenseParticipant[]
+  scannedBills        ScannedBill[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ══════════════════════════════════
+// PERSONAL FINANCE
+// ══════════════════════════════════
+
+model Income {
+  id        String   @id @default(cuid())
+  userId    String
+  source    String
+  amount    Decimal  @db.Decimal(12, 2)
+  date      DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@map("incomes")
+}
+
+model Expense {
+  id          String   @id @default(cuid())
+  userId      String
+  category    String   @default("General")
+  amount      Decimal  @db.Decimal(12, 2)
+  description String?
+  date        DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@map("expenses")
+}
+
+model Bill {
+  id          String    @id @default(cuid())
+  userId      String
+  name        String
+  amount      Decimal   @db.Decimal(12, 2)
+  dueDate     DateTime
+  isRecurring Boolean   @default(false)
+  category    String    @default("General")
+  isPaid      Boolean   @default(false)
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, dueDate])
+  @@map("bills")
+}
+
+// ══════════════════════════════════
+// SPLITWISE / GROUP EXPENSES
+// ══════════════════════════════════
+
+model Group {
+  id          String   @id @default(cuid())
+  name        String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  createdBy User          @relation("GroupCreator", fields: [createdById], references: [id])
+  members   GroupMember[]
+  expenses  SharedExpense[]
+
+  @@map("groups")
+}
+
+model GroupMember {
+  id       String   @id @default(cuid())
+  groupId  String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@map("group_members")
+}
+
+model SharedExpense {
+  id          String   @id @default(cuid())
+  groupId     String
+  description String
+  amount      Decimal  @db.Decimal(12, 2)
+  paidById    String
+  splitMethod String   @default("equal")
+  isPayment   Boolean  @default(false)
+  createdById String
+  createdAt   DateTime @default(now())
+
+  group        Group                @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  paidBy       User                 @relation("ExpensePayer", fields: [paidById], references: [id])
+  createdBy    User                 @relation("ExpenseCreator", fields: [createdById], references: [id])
+  participants ExpenseParticipant[]
+
+  @@index([groupId, createdAt])
+  @@map("shared_expenses")
+}
+
+model ExpenseParticipant {
+  id              String   @id @default(cuid())
+  sharedExpenseId String
+  userId          String
+  exactAmount     Decimal? @db.Decimal(12, 2)
+
+  sharedExpense SharedExpense @relation(fields: [sharedExpenseId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id])
+
+  @@unique([sharedExpenseId, userId])
+  @@map("expense_participants")
+}
+
+// ══════════════════════════════════
+// BILL SCANNER (NEW FEATURE)
+// ══════════════════════════════════
+
+model ScannedBill {
+  id              String   @id @default(cuid())
+  userId          String
+  imageUrl        String?
+  rawText         String?  @db.Text
+  parsedData      Json?
+  totalAmount     Decimal? @db.Decimal(12, 2)
+  category        String?
+  status          String   @default("pending")
+  linkedExpenseId String?
+  linkedIncomeId  String?
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("scanned_bills")
+}
